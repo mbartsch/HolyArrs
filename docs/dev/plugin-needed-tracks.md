@@ -5,7 +5,7 @@ level: Expert
 sidebar: { order: 9 }
 ---
 
-**Status:** proposal, not implemented in HolyArrs. The slskd plugin has support for it on a branch.
+**Status:** [Proposal for HolyArrs](https://github.com/HolyArrs/HolyArrs/issues/2771). A branch of the slskd plugin supports the `tracks` request. This proposal also asks the plugin to confirm what it queued.
 
 ## Problem
 
@@ -28,24 +28,33 @@ Add an optional `tracks` list to the `add` job of the `downloader` hook:
 }
 ```
 
-- `tracks` holds only the tracks this grab should fill, not the whole album.
+- `tracks` lists the tracks this grab should fill. It can include the whole album.
 - `disc` starts at 1. A one-disc album uses 1. `number` is the track's number on that disc.
 - `title` is the track name on the chosen pressing.
 - Leave `tracks` out for movies and shows, and whenever the list can't be read in full. A partial list would leave tracks behind.
 - It is a hint. A plugin may ignore it and fetch the whole album, so older plugins keep working.
 - The plugin lists only the files it queued in `Files`, with their total in `Size`.
 
+When the plugin queues every requested track and deliberately leaves out other audio tracks from the Release, it confirms that in the `add` reply.
+
+```json
+{ "id": "job-42", "partial_tracks": true }
+```
+
+For a whole album, including a fallback when a match is unclear, omit `partial_tracks` or return `false`. An older plugin's `{"id": "job-42"}` keeps the usual size check.
+
 ## Changes in HolyArrs
 
 Paths are under `app/backend/internal/`.
 
-1. **`plugins/hooks/downloader.go`:** add `Tracks` to `AddJob` with `json:"tracks,omitempty"`, and copy it from the request in `PluginEngine.Add`.
-2. **`downloads/client.go`:** add the same list to `AddRequest`. The other Downloaders ignore it.
-3. **`downloads/grab_send.go`, `send`:** fill it for plugin Downloaders when the Slot is a track.
-   - Start with the grabbed Slot. Add the Slots from `sources.PickSlots(rel)` that are still chosen for this Release and belong to the same Version. `grab.go` applies the same rule after sending, when it fills `slot_ids`. Share that rule so the two lists agree.
-   - Read disc, number and title from each Slot's item, as `albumTracks` in `importer/check_reads.go` does.
-4. **`importer/fake.go`, `claimMismatch`:** don't compare sizes when only some tracks were requested. The rule refuses a download that holds less than a tenth of the Release's size, so one track of a long album would be refused as a likely fake. The check needs to know that `tracks` was sent, for example from a flag stored on the download. The track length check still applies.
-5. **`docs/dev/plugins.md`:** add `tracks` to the `add` row of the Downloader table.
+1. In `downloads/client.go`, add `Tracks` to `AddRequest`. Built-in Downloaders ignore it. In `plugins/hooks/downloader.go`, copy it to `AddJob` with `json:"tracks,omitempty"` and pass the plugin's `partial_tracks` answer back to `send`.
+2. In `downloads/grab_send.go`, take one snapshot before sending `add` to a plugin for a track.
+   - Start with the grabbed Slot. If it appears in `sources.PickSlots(rel)`, include the other Slots still chosen for this Release and Version.
+   - Keep each Slot's ID, creation time and item ID. Build `tracks` from those items, using disc, number and title as in `importer/check_reads.go`. Record whether the request covers fewer tracks than the chosen pressing.
+3. If `add` carried `tracks`, recheck only the saved Slots in the `downloads/grab.go` transaction. Verify each Slot's identity, item, Version and chosen Release. Keep the existing error if the grabbed Slot changed. Drop any other Slot that changed. Never add a newly chosen Slot to `slot_ids`, even when reusing the download.
+4. Set `partial_tracks` on the download only if the request covered fewer tracks than the chosen pressing and the plugin confirmed it. Otherwise store `false`, including on a fresh send that reuses a row. Never infer this flag from the final `slot_ids`.
+5. In `importer/fake.go`, skip `claimMismatch` only for that confirmed subset. A single track can hold less than a tenth of the Release's size. Keep the track length and minimum file size checks.
+6. Document both fields in the Downloader table in `docs/dev/plugins.md`.
 
 ## Open questions
 
@@ -64,5 +73,7 @@ Paths are under `app/backend/internal/`.
 - The `add` job for one missing track holds that track only.
 - The `add` job for a full album holds every needed track, with the right discs.
 - Movies, shows and an unreadable track list leave `tracks` out.
-- One track under a tenth of the Release's size is imported when `tracks` was sent, and still refused when it was not.
+- A confirmed single track under a tenth of the Release's size passes the size comparison. A track with the wrong length still fails.
+- The same small download fails the comparison for a whole-album request, an ignored hint or a fallback to the whole album. Repeat with a row reused after a confirmed partial download.
+- Start with tracks 1, 2 and 3 in `PickSlots`, with only 1 and 2 still chosen. Grab track 1 and pause the plugin's reply. Choose track 3 for the same Release and move track 2 to another Release. After the reply, only track 1 joins the download. Changing track 1 instead must fail the grab.
 - A track filled this way leaves the album's other tracks unchanged.
