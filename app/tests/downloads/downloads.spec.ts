@@ -51,6 +51,44 @@ test('the Downloads screen shows progress, speed and time left, and follows it l
 	await expect(pane()).toBeHidden();
 });
 
+test('In progress keeps focus on refresh and Source survives reload and navigation', async ({ page }) => {
+	await signIn(page, owner());
+	const download = { id: 1, phase: 'downloading', protocol: 'torrent', active: true, name: 'Example', progress: 0.4, speed: 123456, size: 10000000, downloader: 'Lab' };
+	await page.route('**/api/v1/downloads/view?*', (route) => route.fulfill({ headers: { 'Cache-Control': 'no-store' }, json: { downloads: [download] } }));
+	await page.goto('/downloads');
+	const progress = page.getByTestId('dl-table-row').locator('[data-col="progress"]');
+	await expect(progress).toContainText('40%');
+	const inProgress = page.locator('[data-testid="rail-item"][data-key="progress"]');
+	await inProgress.click();
+	await expect(inProgress).toHaveAttribute('aria-selected', 'true');
+	await inProgress.focus();
+	download.progress = 0.7;
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(progress).toContainText('70%');
+	await expect(inProgress).toBeFocused();
+
+	const filters = page.getByTestId('dl-more-filters');
+	const usenet = page.locator('[data-testid="dl-f-src"][data-key="usenet"]');
+	await filters.click();
+	await page.locator('#dlf-tab-src').click();
+	await usenet.click();
+	await page.getByTestId('dl-filters-done').click();
+	await expect(progress).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByTestId('dl-bar-filters-count')).toHaveText('1');
+	await page.goto('/');
+	await page.goto('/downloads');
+	await filters.click();
+	await page.locator('#dlf-tab-src').click();
+	await expect(usenet).toHaveAttribute('aria-pressed', 'true');
+	await expect(progress).toHaveCount(0);
+	await page.getByTestId('dl-filters-clear').click();
+	await page.getByTestId('dl-filters-done').click();
+	await page.reload();
+	await expect(progress).toContainText('70%');
+	await expect(page.getByTestId('dl-bar-filters-count')).toHaveCount(0);
+});
+
 // Held and Turned down open from next to the speeds on a wide screen; a phone has them in the All downloads menu.
 test('Held files opens from next to the speeds, with Turned down one tab over', async () => {
 	await page.goto('/downloads');

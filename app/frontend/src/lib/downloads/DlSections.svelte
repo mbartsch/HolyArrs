@@ -114,9 +114,21 @@
 	// The Downloads search narrows every tab, so the tab counts follow it.
 	const q = $derived(dlScope.term);
 	const searched = $derived(q.trim() ? typed.filter((r) => matches(r, q)) : typed);
+	// Keep Source across visits in this tab without sharing it with another account.
+	const sourceKey = `holyarrs.downloads.source.${session.s.id}`;
 	let srcOn = $state('');
-	const bySource = $derived(srcOn ? searched.filter((r) => protocolOf(r) === srcOn) : searched);
 	let trackOn = $state('');
+	try {
+		srcOn = sessionStorage.getItem(sourceKey) ?? '';
+		trackOn = sessionStorage.getItem(`${sourceKey}.tracker`) ?? '';
+	} catch { /* Storage may be unavailable. */ }
+	$effect(() => {
+		try {
+			sessionStorage.setItem(sourceKey, srcOn);
+			sessionStorage.setItem(`${sourceKey}.tracker`, trackOn);
+		} catch { /* The picks still work on this page. */ }
+	});
+	const bySource = $derived(srcOn ? searched.filter((r) => protocolOf(r) === srcOn) : searched);
 	const trackOpts = $derived(trackerOptions(bySource));
 	const trackHosts = $derived(trackOpts.filter((o) => o.key.startsWith('host:')));
 	const trackProblems = $derived(bySource.filter((r) => r.tracker_problem).length);
@@ -662,6 +674,8 @@
 	.tab:focus-visible, .stab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 	.subwrap { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns 200ms var(--ease-out), opacity 200ms var(--ease-out); }
 	.pw.open .subwrap { grid-template-columns: 1fr; opacity: 1; }
+	/* Measure the final tab width immediately so the toolbar folds only once. */
+	.capt .subwrap { transition-property: opacity; }
 	.subin { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; }
 	.pw.open .subin { padding: 0 2px 0 6px; margin-right: 2px; border-left: 1px solid var(--hl-line); }
 	.stab { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: calc(var(--r-btn) - 4px); background: none; color: var(--hl-sub); font: var(--t-footnote); white-space: nowrap; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
